@@ -49,6 +49,12 @@ test('one-click Pay posts the scheduled amount and can be undone', () => {
   assert.match(appJs, /label: t\('btn_undo'\), onClick: \(\) => undoPayment\(id, result\.entry\.id, false\)/);
 });
 
+test('contracts in arrears get manual entry instead of one-click pay', () => {
+  assert.match(appJs, /const inArrears = \(c\) => c\.overdue > 1/);
+  assert.match(appJs, /if \(inArrears\(c\)\) return `<button type="button" class="btn btn-manual/);
+  assert.match(css, /\.tabs \{ flex: 0 0 auto; \}/);
+});
+
 test('financial writes update the UI only after the API confirms', () => {
   assert.match(appJs, /res\.status !== 200 \|\| result\.errors\?\.length/);
   assert.match(appJs, /await saveContracts\(result\.draft\);\s*pending\.delete/);
