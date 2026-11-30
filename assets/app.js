@@ -164,9 +164,13 @@
   function assetCell(c, sub) {
     return `<div class="asset"><span class="asset-ico">${assetIcon(c.assetType)}</span><span class="asset-text"><button type="button" class="link" data-open="${esc(c.id)}">${esc(c.assetName)}</button><span class="meta">${esc(sub ?? `${c.id}${c.licensePlate ? ` · ${c.licensePlate}` : ''}`)}</span></span></div>`;
   }
+  // One-click "Pay" only for contracts that are on schedule. In arrears the
+  // client may pay any amount, so the cashier enters what was actually received.
+  const inArrears = (c) => c.overdue > 1;
   function payButton(c, size = '') {
     const n = c.nextInstallment;
     if (!n || c.isClosed) return '';
+    if (inArrears(c)) return `<button type="button" class="btn btn-manual ${size}" data-pay-other="${esc(c.id)}">${icon('wallet', 16)}<span>${t('btn_pay_manual')}</span></button>`;
     const busy = pending.has(c.id);
     return `<button type="button" class="btn btn-pay ${size}" data-pay="${esc(c.id)}" ${busy ? 'disabled aria-busy="true"' : ''}>${busy ? t('saving') : `${icon('check', 16)}<span>${t('btn_pay')} ${money(n.remaining)}</span>`}</button>`;
   }
@@ -200,10 +204,10 @@
       ${gr.map(({ contract: c, installment: n }) => `
         <div class="q-row" data-row="${esc(c.id)}">
           ${assetCell(c, `${c.id} · ${c.borrower}`)}
-          <div class="q-inst"><span>${t('installment_of', { n: n.sequence, total: c.schedule.length })}</span><span class="meta">${t('due_on', { date: fmtDate(n.dueDate) })}${n.remaining < n.scheduled - 0.004 ? ` · <em>${t('partly_paid')}</em>` : ''}</span></div>
+          <div class="q-inst"><span>${inArrears(c) ? t('arrears_since', { date: fmtDate(n.dueDate) }) : t('installment_of', { n: n.sequence, total: c.schedule.length })}</span><span class="meta">${inArrears(c) ? t('arrears_unpaid', { n: c.unpaidDue }) : `${t('due_on', { date: fmtDate(n.dueDate) })}${n.remaining < n.scheduled - 0.004 ? ` · <em>${t('partly_paid')}</em>` : ''}`}</span></div>
           <div class="q-flag">${dueTag(n)}</div>
           <div class="q-total"><span class="meta">${c.overdue > 1 ? t('overdue_total') : t('outstanding')}</span><strong>${money0.format(c.overdue > 1 ? c.overdue : c.outstanding)}</strong></div>
-          <div class="q-actions">${payButton(c)}<button type="button" class="icon-btn" data-pay-other="${esc(c.id)}" title="${esc(t('btn_pay_other'))}" aria-label="${esc(t('btn_pay_other'))}">${icon('more')}</button></div>
+          <div class="q-actions">${payButton(c)}${inArrears(c) ? '' : `<button type="button" class="icon-btn" data-pay-other="${esc(c.id)}" title="${esc(t('btn_pay_other'))}" aria-label="${esc(t('btn_pay_other'))}">${icon('more')}</button>`}</div>
         </div>`).join('')}`).join('') : empty(loaded ? t('empty_queue') : t('loading'));
 
     const ms = C.monthSeries(m.open, asOf, 0, 0)[0];
@@ -341,7 +345,7 @@
     $('analyticsStats').innerHTML = [
       stat(t('st_originated'), compact(m.originated), t('st_originated_foot', { n: contracts.length })),
       stat(t('st_profit'), compact(m.contractedProfit), t('st_profit_foot', { roi: pct(m.roi) })),
-      stat(t('st_open_yield'), pct(m.weightedAnnualYield), t('st_open_yield_foot')),
+      stat(t('st_open_yield'), m.weightedEffectiveRate == null ? '—' : pct(m.weightedEffectiveRate), t('st_open_yield_foot', { simple: pct(m.weightedAnnualYield) })),
       stat(t('st_closed'), String(m.closedCount), t('st_closed_foot', { pct: pct(contracts.length ? m.closedCount / contracts.length * 100 : 0, 0), term: m.avgTerm.toFixed(1) })),
     ].join('');
     const types = [...new Set(contracts.map((c) => c.assetType))].map((type) => {
@@ -362,6 +366,7 @@
     if (unnamed) insights.push(['file', t('ins_unnamed_title'), t('ins_unnamed_text', { n: contractsWord(unnamed) })]);
     const gaps = m.open.filter((c) => (c.assetType === 'Car' || c.assetType === 'Commercial vehicle') && (!c.licensePlate || !c.mileage)).length;
     if (gaps) insights.push(['car', t('ins_gap_title'), t('ins_gap_text', { n: contractsWord(gaps) })]);
+    if (m.scheduleIssues.length) insights.unshift(['alert', t('ins_sched_title', { n: contractsWord(m.scheduleIssues.length) }), t('ins_sched_text', { ids: m.scheduleIssues.map((c) => esc(c.id)).join(', ') })]);
     $('analyticsInsights').innerHTML = insights.map(([ic, h, p]) => `<div class="insight"><span class="insight-ico">${icon(ic, 17)}</span><div><h3>${h}</h3><p>${p}</p></div></div>`).join('') || empty('—');
   }
 
@@ -401,7 +406,7 @@
     if (!c || pending.has(id)) return;
     let result;
     try { result = C.payInstallment(c, { date: todayISO, method: 'cash', asOf }); }
-    catch { showToast(t('toast_nothing_due')); return; }
+    catch (err) { if (err.message === 'overdue_manual') openPaymentModal(id); else showToast(t('toast_nothing_due')); return; }
     pending.add(id); render();
     try {
       await saveContracts(result.draft);
@@ -441,13 +446,16 @@
   function fillPaymentChips(setDefault) {
     const c = byId($('paymentContract').value); if (!c) return;
     const n = c.nextInstallment;
+    const arrears = inArrears(c);
     const chips = [];
-    if (n) chips.push({ label: t('chip_installment', { n: n.sequence }), amount: n.remaining });
+    $('pmSub').textContent = arrears ? t('pm_sub_arrears', { amount: money(c.overdue), days: daysWord(c.daysLate) }) : t('pm_sub');
+    if (n && !arrears) chips.push({ label: t('chip_installment', { n: n.sequence }), amount: n.remaining });
     if (c.overdue > 1 && (!n || Math.abs(c.overdue - n.remaining) > 0.009)) chips.push({ label: t('chip_overdue'), amount: c.overdue });
     if (!chips.some((ch) => Math.abs(ch.amount - c.outstanding) < 0.009)) chips.push({ label: t('chip_payoff'), amount: c.outstanding });
     else chips[chips.length - 1].label += ` · ${t('chip_payoff').toLowerCase()}`;
     $('payChips').innerHTML = chips.map((ch) => `<button type="button" class="chip" data-amount="${ch.amount.toFixed(2)}"><span>${esc(ch.label)}</span><strong>${money(ch.amount)}</strong></button>`).join('');
-    if (setDefault) $('paymentAmount').value = (n ? n.remaining : c.outstanding).toFixed(2);
+    if (setDefault) $('paymentAmount').value = arrears ? '' : (n ? n.remaining : c.outstanding).toFixed(2);
+    if (setDefault && arrears) setTimeout(() => $('paymentAmount').focus(), 50);
     updateAllocPreview();
   }
   function updateAllocPreview() {
@@ -483,6 +491,10 @@
     $('calcProfit').textContent = money2.format(profit);
     $('calcTotal').textContent = money2.format(total);
     $('calcYield').textContent = pct(term ? rate * 12 / term : 0);
+    const eff = Number.isInteger(term) && term > 0 && principal > 0 && f.firstDueDate.value && f.contractDate.value
+      ? C.effectiveRate(principal, f.contractDate.value, C.generateSchedule(f.firstDueDate.value, term, total)) : null;
+    $('calcEffective').textContent = eff == null ? '—' : pct(eff);
+    $('calcRate').textContent = pct(rate);
     const first = C.parseISO(f.firstDueDate.value);
     $('paymentDayHint').textContent = first ? t('payment_day_hint', { day: first.getDate(), last: term ? fmtDate(C.isoDate(C.addMonths(first, term - 1))) : '—' }) : '';
   }
@@ -510,7 +522,8 @@
         <div><span>${t('next_installment')}</span><strong>${n ? money(n.remaining) : '—'}</strong><em>${n ? fmtDate(n.dueDate) : ''}</em></div>
       </div>
       ${progress(c.paidShare, 'green')}
-      ${n ? `<div class="detail-pay"><div><strong>${t('installment_of', { n: n.sequence, total: c.schedule.length })}</strong><span class="meta">${t('due_on', { date: fmtDate(n.dueDate) })}</span></div>${dueTag(n)}${payButton(c)}</div>` : ''}
+      ${n ? `<div class="detail-pay"><div><strong>${inArrears(c) ? t('arrears_box', { amount: money(c.overdue) }) : t('installment_of', { n: n.sequence, total: c.schedule.length })}</strong><span class="meta">${inArrears(c) ? t('arrears_unpaid', { n: c.unpaidDue }) : t('due_on', { date: fmtDate(n.dueDate) })}</span></div>${dueTag(n)}${payButton(c)}</div>` : ''}
+      ${Math.abs(c.scheduleGap) > 0.5 || !(c.schedule || []).length ? `<p class="form-error">${t((c.schedule || []).length ? 'warn_schedule_gap' : 'warn_no_schedule', { schedule: money(c.scheduleTotal), total: money(c.totalReceivable), gap: money(Math.abs(c.scheduleGap)) })}</p>` : ''}
       ${schedule}
       <section class="detail-section"><h3>${t('dt_history')}</h3>${log.length ? `<ul class="history">${log.map((p) => `<li><span>${fmtDate(p.date)}</span><span>${p.sequence ? t('installment_short', { n: p.sequence }) : esc(methodLabel(p.method))}${p.note ? ` · ${esc(p.note)}` : ''}</span><strong>${money(p.amount)}</strong>${C.canReverse(p) ? `<button type="button" class="btn btn-sm btn-ghost" data-undo="${esc(c.id)}" data-entry="${esc(p.id)}">${icon('undo', 15)}<span>${t('btn_reverse')}</span></button>` : '<span></span>'}</li>`).join('')}</ul>` : `<p class="meta">${t('dt_history_empty')}</p>`}</section>
       <section class="detail-section"><h3>${t('dt_info_title')}</h3><dl class="kv kv-grid">
@@ -522,6 +535,8 @@
         <div><dt>${t('dr_markup')}</dt><dd>${money(c.markup)} · ${pct(c.simpleROI)}</dd></div>
         <div><dt>${t('calc_total')}</dt><dd>${money(c.totalReceivable)}</dd></div>
         <div><dt>${t('calc_monthly')}</dt><dd>${money2.format(c.monthlyPayment)}</dd></div>
+        <div><dt>${t('dr_simple_annual')}</dt><dd>${pct(c.annualYield)}</dd></div>
+        <div><dt>${t('dr_effective')}</dt><dd>${c.effectiveRate == null ? '—' : pct(c.effectiveRate)}</dd></div>
         <div><dt>${t('f_year')}</dt><dd>${c.vehicleYear || '—'}</dd></div>
         <div><dt>${t('f_mileage')}</dt><dd>${c.mileage ? `${num0.format(c.mileage)} km` : '—'}</dd></div>
         <div><dt>${t('f_price')}</dt><dd>${c.assetPrice ? money(c.assetPrice) : '—'}</dd></div>

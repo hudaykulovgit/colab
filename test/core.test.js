@@ -28,8 +28,10 @@ test('allocation records cents and handles legacy schedule gaps', () => {
   assert.deepEqual(alloc, [{ sequence: 1, amount: 0.01 }, { sequence: 2, amount: 0.01 }]);
 });
 
+const onTime = (overrides = {}) => contract({ firstDueDate: '2026-12-01', schedule: C.generateSchedule('2026-12-01', 12, 1200), ...overrides });
+
 test('payInstallment pays exactly the oldest unpaid instalment', () => {
-  const c = contract();
+  const c = onTime();
   assert.equal(c.nextInstallment.sequence, 1);
   const { draft, entry } = C.payInstallment(c, { date: '2026-11-30', asOf });
   assert.equal(entry.amount, 100);
@@ -40,7 +42,7 @@ test('payInstallment pays exactly the oldest unpaid instalment', () => {
 });
 
 test('payInstallment finishes a partly paid instalment', () => {
-  const c = contract();
+  const c = onTime();
   c.schedule[0].paid = 60; C.recalculate(c, asOf);
   const { entry } = C.payInstallment(c, { asOf });
   assert.equal(entry.amount, 40);
@@ -93,4 +95,27 @@ test('aging buckets and PAR use days past due', () => {
   assert.equal(m.buckets.find((b) => b.key === 'd90').count, 1);
   assert.equal(m.buckets.find((b) => b.key === 'current').count, 1);
   assert.equal(Math.round(m.par30), 50);
+});
+
+test('one-click pay is refused for contracts in arrears', () => {
+  const late = contract(); // instalments due since 2026-06-01, unpaid
+  assert.ok(late.overdue > 1);
+  assert.throws(() => C.payInstallment(late, { asOf }), /overdue_manual/);
+  const { entry } = C.recordPayment(late, 333, { asOf });
+  assert.equal(entry.amount, 333, 'manual amount is still accepted');
+});
+
+test('effective annual rate (XIRR) of a flat 25% / 12-month loan is about 53%, not 25%', () => {
+  const rate = C.effectiveRate(9000, '2026-01-01', C.generateSchedule('2026-02-01', 12, 11250));
+  assert.ok(rate > 52 && rate < 55, `got ${rate}`);
+  const c = contract();
+  assert.equal(Math.round(c.annualYield), 20); // simple: 20% markup over 12 months
+  assert.ok(c.effectiveRate > c.annualYield * 1.7);
+});
+
+test('monthly payment comes from the schedule and gaps are flagged', () => {
+  const c = contract({ totalReceivable: 1250 });
+  assert.equal(c.monthlyPayment, 100);
+  assert.equal(c.scheduleGap, 50);
+  assert.equal(C.portfolioMetrics([c], asOf).scheduleIssues.length, 1);
 });

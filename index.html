@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&family=Literata:opsz,wght@7..72,400;7..72,500;7..72,600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/assets/app.css?v=20261130">
+  <link rel="stylesheet" href="/assets/app.css?v=20261130b">
 </head>
 <body>
   <a class="skip-link" href="#main" data-i18n="skip_to_content">К содержимому</a>
@@ -42,7 +42,7 @@
         <button type="button" class="icon-btn" id="exportBtn" data-i18n-title="export_title" title="Экспорт данных"><span data-icon="download"></span></button>
         <button type="button" class="btn btn-primary" data-open-contract><span data-icon="plus"></span><span data-i18n="btn_new_contract">Новый договор</span></button>
         <div class="profile">
-          <span class="avatar" aria-hidden="true">MM</span>
+          <span class="avatar" title="Miraziz Mirjalolov · Владелец финансов">MM</span>
           <span class="profile-text"><strong data-i18n="profile_name">Miraziz Mirjalolov</strong><span data-i18n="profile_role">Владелец финансов</span></span>
           <form class="logout-form" method="post" action="/logout">
             <button type="submit" class="icon-btn" data-i18n-title="btn_logout" title="Выйти"><span data-icon="logout"></span></button>
@@ -73,7 +73,7 @@
           <div class="panel-head">
             <div>
               <h2 data-i18n="queue_title">Очередь сбора</h2>
-              <p class="panel-sub" data-i18n="queue_sub">Ближайший неоплаченный взнос по каждому активному договору. «Оплатить» принимает сумму по графику.</p>
+              <p class="panel-sub" data-i18n="queue_sub">«Оплатить» — одним нажатием для взносов в срок по графику. По договорам в просрочке сумму вводит кассир: «Внести оплату».</p>
             </div>
             <div class="seg" role="tablist" id="queueFilter">
               <button type="button" class="seg-btn active" data-filter="all" data-i18n="q_all">Все</button>
@@ -258,7 +258,7 @@
   <dialog id="paymentDialog" class="modal" aria-labelledby="paymentTitle">
     <form id="paymentForm" method="dialog" novalidate>
       <div class="modal-head">
-        <div><h2 id="paymentTitle" data-i18n="pm_title">Записать платёж</h2><p class="panel-sub" data-i18n="pm_sub">Сумма зачисляется на самые ранние неоплаченные взносы.</p></div>
+        <div><h2 id="paymentTitle" data-i18n="pm_title">Записать платёж</h2><p class="panel-sub" id="pmSub" data-i18n="pm_sub">Сумма зачисляется на самые ранние неоплаченные взносы.</p></div>
         <button type="button" class="icon-btn" data-close-dialog="paymentDialog" data-i18n-title="btn_close" title="Закрыть"><span data-icon="x"></span></button>
       </div>
       <div class="modal-body">
@@ -339,6 +339,8 @@
             <div><span data-i18n="calc_profit">Наценка</span><strong id="calcProfit">$0</strong></div>
             <div><span data-i18n="calc_total">Итого к получению</span><strong id="calcTotal">$0</strong></div>
             <div><span data-i18n="calc_yield">Годовая простая</span><strong id="calcYield">0%</strong></div>
+            <div><span data-i18n="calc_effective">Эффективная годовая</span><strong id="calcEffective">—</strong></div>
+            <div><span data-i18n="calc_rate">Наценка за весь срок</span><strong id="calcRate">—</strong></div>
           </div>
           <p class="hint" id="paymentDayHint"></p>
           <label class="field"><span data-i18n="f_notes">Заметки</span><textarea name="notes" class="input" rows="2"></textarea></label>
@@ -356,8 +358,8 @@
   <input type="file" id="excelImportInput" accept=".xlsx,.xls" hidden>
 
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
-  <script src="/assets/core.js?v=20261130"></script>
-  <script src="/assets/i18n.js?v=20261130"></script>
-  <script src="/assets/app.js?v=20261130"></script>
+  <script src="/assets/core.js?v=20261130b"></script>
+  <script src="/assets/i18n.js?v=20261130b"></script>
+  <script src="/assets/app.js?v=20261130b"></script>
 </body>
 </html>

@@ -27,6 +27,31 @@
   function addDays(dateValue, days) { const d = new Date(dateValue); d.setDate(d.getDate() + days); return d; }
   function uid(prefix) { return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`; }
 
+  // Effective annual rate (XIRR, actual/365) of lending `principal` on
+  // `startDate` and receiving the scheduled instalments. Flat markup quoted
+  // "for the whole term" understates this, because principal is repaid monthly.
+  function xirr(flows) {
+    if (!flows.length || !flows.some((f) => f.amount < 0) || !flows.some((f) => f.amount > 0)) return null;
+    const t0 = flows[0].date;
+    const npv = (r) => flows.reduce((s, f) => s + f.amount / Math.pow(1 + r, (f.date - t0) / DAY_MS / 365), 0);
+    let lo = -0.99, hi = 20;
+    if (npv(lo) * npv(hi) > 0) return null;
+    for (let i = 0; i < 200; i++) { const mid = (lo + hi) / 2; if (npv(lo) * npv(mid) <= 0) hi = mid; else lo = mid; }
+    return (lo + hi) / 2;
+  }
+  function effectiveRate(principal, startDate, schedule) {
+    const start = parseISO(startDate);
+    if (!start || !(principal > 0)) return null;
+    const flows = [{ date: start, amount: -principal }, ...(schedule || []).filter((r) => r.dueDate && r.scheduled > 0).map((r) => ({ date: parseISO(r.dueDate), amount: +r.scheduled }))];
+    const r = xirr(flows);
+    return r == null ? null : r * 100;
+  }
+  function mostCommon(values) {
+    const counts = new Map();
+    values.forEach((v) => counts.set(v, (counts.get(v) || 0) + 1));
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]?.[0];
+  }
+
   // Equal instalments in cents; the last row absorbs the rounding remainder.
   function generateSchedule(firstDue, term, total) {
     if (!Number.isInteger(term) || term <= 0 || !Number.isFinite(total) || total < 0) return [];
@@ -97,7 +122,12 @@
     contract.daysLate = earliest ? daysBetween(earliest, asOf) : 0;
     contract.simpleROI = contract.principal ? contract.markup / contract.principal * 100 : 0;
     contract.annualYield = contract.termMonths ? contract.simpleROI * 12 / contract.termMonths : 0;
-    contract.monthlyPayment = contract.termMonths ? contract.totalReceivable / contract.termMonths : 0;
+    // The instalment the client actually pays is what the schedule says.
+    const regular = mostCommon(schedule.filter((r) => r.scheduled > 0).map((r) => +r.scheduled));
+    contract.monthlyPayment = regular ?? (contract.termMonths ? contract.totalReceivable / contract.termMonths : 0);
+    contract.scheduleTotal = fromCents(schedule.reduce((t, row) => t + toCents(row.scheduled), 0));
+    contract.scheduleGap = +(contract.totalReceivable - contract.scheduleTotal).toFixed(2);
+    contract.effectiveRate = effectiveRate(contract.principal, contract.contractDate, schedule);
     const closed = contract.outstanding <= CLOSE_TOLERANCE;
     const overdueShare = contract.outstanding ? contract.overdue / contract.outstanding : 0;
     let score = Math.min(85, Math.round(Math.min(45, overdueShare * 100) + Math.min(40, contract.daysLate / 90 * 40)));
@@ -126,6 +156,7 @@
       daysLate: parseISO(next.dueDate) <= asOf ? daysBetween(parseISO(next.dueDate), asOf) : 0,
       daysUntil: parseISO(next.dueDate) > asOf ? Math.ceil((parseISO(next.dueDate) - asOf) / DAY_MS) : 0,
     } : null;
+    contract.unpaidDue = due.filter((r) => toCents(r.scheduled) - toCents(r.paid) > 100).length;
     contract.paidShare = contract.totalReceivable ? Math.min(1, contract.paidTotal / contract.totalReceivable) : 0;
     contract.bucket = closed ? 'closed' : agingBucket(contract.overdue > 1 ? contract.daysLate : 0);
     return contract;
@@ -179,6 +210,9 @@
       ? (work.schedule || []).find((r) => r.sequence === meta.sequence)
       : nextUnpaidRow(work);
     if (!row) throw new Error('nothing_to_apply');
+    // One-click payment is only for instalments that are on schedule. When a
+    // contract is in arrears the amount actually received must be entered.
+    if (work.overdue > 1 && !meta.allowOverdue) throw new Error('overdue_manual');
     const remaining = fromCents(toCents(row.scheduled) - toCents(row.paid));
     if (remaining <= 0) throw new Error('nothing_to_apply');
     // Earlier unpaid rows are always settled first, so a specific later row is
@@ -271,6 +305,10 @@
     const markupAll = sum(contracts, 'markup');
     const openPrincipal = sum(open, 'principal');
     const weightedAnnualYield = openPrincipal ? open.reduce((t, c) => t + c.annualYield * c.principal, 0) / openPrincipal : 0;
+    const rated = open.filter((c) => c.effectiveRate != null);
+    const ratedPrincipal = sum(rated, 'principal');
+    const weightedEffectiveRate = ratedPrincipal ? rated.reduce((t, c) => t + c.effectiveRate * c.principal, 0) / ratedPrincipal : null;
+    const scheduleIssues = contracts.filter((c) => Math.abs(c.scheduleGap || 0) > 0.5 || !(c.schedule || []).length);
     const par = (days) => outstanding ? sum(open.filter((c) => c.overdue > 1 && c.daysLate > days), 'outstanding') / outstanding * 100 : 0;
     const { start, end } = monthBounds(asOf, 0);
     const monthRows = [];
@@ -295,7 +333,7 @@
       collected: sum(open, 'paidTotal'), dueScheduled, duePaid,
       collectionRate: dueScheduled ? duePaid / dueScheduled * 100 : 0,
       originated: principalAll, contractedProfit: markupAll, roi: principalAll ? markupAll / principalAll * 100 : 0,
-      openProfit: sum(open, 'markup'), weightedAnnualYield,
+      openProfit: sum(open, 'markup'), weightedAnnualYield, weightedEffectiveRate, scheduleIssues,
       par30: par(30), par90: par(90), buckets, borrowers,
       plannedThisMonth: sum(monthRows, 'scheduled'), collectedThisMonth, dueNext7,
       avgTerm: contracts.length ? sum(contracts, 'termMonths') / contracts.length : 0,
@@ -304,7 +342,7 @@
 
   const api = {
     CLOSE_TOLERANCE, BUCKETS, toCents, fromCents, sum, clone, parseISO, isoDate, today, daysBetween, addMonths, addDays,
-    generateSchedule, allocatePayment, nextUnpaidRow, recalculate, agingBucket, recordPayment, payInstallment,
+    xirr, effectiveRate, generateSchedule, allocatePayment, nextUnpaidRow, recalculate, agingBucket, recordPayment, payInstallment,
     canReverse, reversePayment, ledger, monthSeries, monthBounds, collectionQueue, portfolioMetrics,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
